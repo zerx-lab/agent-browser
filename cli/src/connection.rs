@@ -302,58 +302,68 @@ pub fn ensure_daemon(
     {
         use std::os::windows::process::CommandExt;
 
-        // On Windows, call node directly. Command::new handles PATH resolution (node.exe or node.cmd)
-        // and automatically quotes arguments containing spaces.
-        let mut cmd = Command::new("node");
-        cmd.arg(daemon_path)
-            .env("AGENT_BROWSER_DAEMON", "1")
-            .env("AGENT_BROWSER_SESSION", session);
+        // On Windows, use PowerShell with -WindowStyle Hidden to start node without any window
+        // This is the most reliable method to prevent console windows from appearing
+        let daemon_path_str = daemon_path.to_string_lossy().replace("'", "''");
+
+        let mut powershell_cmd = format!(
+            "$env:AGENT_BROWSER_DAEMON='1'; $env:AGENT_BROWSER_SESSION='{}'; ",
+            session.replace("'", "''")
+        );
 
         if headed {
-            cmd.env("AGENT_BROWSER_HEADED", "1");
+            powershell_cmd.push_str("$env:AGENT_BROWSER_HEADED='1'; ");
         }
 
         if let Some(path) = executable_path {
-            cmd.env("AGENT_BROWSER_EXECUTABLE_PATH", path);
+            powershell_cmd.push_str(&format!("$env:AGENT_BROWSER_EXECUTABLE_PATH='{}'; ", path.replace("'", "''")));
         }
 
         if !extensions.is_empty() {
-            cmd.env("AGENT_BROWSER_EXTENSIONS", extensions.join(","));
+            let exts = extensions.join(",").replace("'", "''");
+            powershell_cmd.push_str(&format!("$env:AGENT_BROWSER_EXTENSIONS='{}'; ", exts));
         }
 
         if let Some(a) = args {
-            cmd.env("AGENT_BROWSER_ARGS", a);
+            powershell_cmd.push_str(&format!("$env:AGENT_BROWSER_ARGS='{}'; ", a.replace("'", "''")));
         }
 
         if let Some(ua) = user_agent {
-            cmd.env("AGENT_BROWSER_USER_AGENT", ua);
+            powershell_cmd.push_str(&format!("$env:AGENT_BROWSER_USER_AGENT='{}'; ", ua.replace("'", "''")));
         }
 
         if let Some(p) = proxy {
-            cmd.env("AGENT_BROWSER_PROXY", p);
+            powershell_cmd.push_str(&format!("$env:AGENT_BROWSER_PROXY='{}'; ", p.replace("'", "''")));
         }
 
         if let Some(pb) = proxy_bypass {
-            cmd.env("AGENT_BROWSER_PROXY_BYPASS", pb);
+            powershell_cmd.push_str(&format!("$env:AGENT_BROWSER_PROXY_BYPASS='{}'; ", pb.replace("'", "''")));
         }
 
         if ignore_https_errors {
-            cmd.env("AGENT_BROWSER_IGNORE_HTTPS_ERRORS", "1");
+            powershell_cmd.push_str("$env:AGENT_BROWSER_IGNORE_HTTPS_ERRORS='1'; ");
         }
 
         if let Some(prof) = profile {
-            cmd.env("AGENT_BROWSER_PROFILE", prof);
+            powershell_cmd.push_str(&format!("$env:AGENT_BROWSER_PROFILE='{}'; ", prof.replace("'", "''")));
         }
 
         if let Some(st) = state {
-            cmd.env("AGENT_BROWSER_STATE", st);
+            powershell_cmd.push_str(&format!("$env:AGENT_BROWSER_STATE='{}'; ", st.replace("'", "''")));
         }
 
-        // CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS
-        const CREATE_NEW_PROCESS_GROUP: u32 = 0x00000200;
-        const DETACHED_PROCESS: u32 = 0x00000008;
+        powershell_cmd.push_str(&format!("Start-Process -NoNewWindow -FilePath 'node' -ArgumentList '{}'", daemon_path_str));
 
-        cmd.creation_flags(CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS)
+        let mut cmd = Command::new("powershell.exe");
+        cmd.arg("-WindowStyle")
+            .arg("Hidden")
+            .arg("-Command")
+            .arg(&powershell_cmd);
+
+        // Use CREATE_NO_WINDOW to prevent PowerShell from showing a window
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+        cmd.creation_flags(CREATE_NO_WINDOW)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
